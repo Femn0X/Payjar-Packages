@@ -1,0 +1,15 @@
+[package]
+schema = 2
+name = "game3d"
+version = "0.1.0"
+description = "Portable CPU-rendered 3D game core for Payjar"
+kind = "library"
+language = "rust"
+
+[build]
+adapter = "cargo"
+args = ["build", "--release"]
+
+[runtime]
+adapter = "native"
+library = "game3d"
