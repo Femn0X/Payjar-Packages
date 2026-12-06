@@ -41,6 +41,25 @@ class NativeAbi(unittest.TestCase):
         self.assertEqual(len(rgb), 80 * 60 * 3)
         self.assertNotEqual(rgb, bytes([12, 17, 29]) * (80 * 60))
 
+    def test_scene_and_camera(self):
+        camera = [0, 0, 0, 0, 0, 60]
+        cube = ["cube", [0, 0, 5], [0, 0, 0], [1, 1, 1], [255, 0, 0]]
+        sphere = ["sphere", [2, 0, 6], [0, 0, 0], [1, 1, 1], [0, 0, 255]]
+        self.assertEqual(self.request("camera_forward", [camera]), (0, [0, 0, 1]))
+        self.assertEqual(self.request("project", [80, 60, [0, 0, 5], camera]),
+                         (0, [40, 30, 5]))
+        self.assertEqual(self.request("project", [80, 60, [0, 0, -1], camera]), (0, None))
+        self.assertEqual(self.request("object_bounds", [cube]),
+                         (0, [[-1, -1, 4], [1, 1, 6]]))
+        status, frame = self.request("render_scene", [80, 60, [cube, sphere], camera, [0, 0, 0]])
+        self.assertEqual(status, 0)
+        rgb = bytes.fromhex(frame)
+        self.assertEqual(len(rgb), 80 * 60 * 3)
+        self.assertTrue(any(rgb[0::3]))
+        self.assertTrue(any(rgb[2::3]))
+        cube[3][0] = 0
+        self.assertNotEqual(self.request("render_scene", [80, 60, [cube], camera, [0, 0, 0]])[0], 0)
+
     def test_errors(self):
         for method, args in [("unknown", []), ("render_cube", [999, 60, 0, 0, 5]),
                              ("vec_dot", [[1, 2, 3]])]:
