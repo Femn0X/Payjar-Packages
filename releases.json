@@ -20,6 +20,12 @@
         "commit": "8be4235aef8f7d52447f2b85fa63c01ef2540739",
         "path": "releases/pygame/0.1.1"
       }
+    },
+    "game3d": {
+      "0.1.0": {
+        "commit": "abc2f8f6dd8b7f54fd8dd7845890b8c06b1c57fd",
+        "path": "releases/game3d/0.1.0"
+      }
     }
   }
 }
