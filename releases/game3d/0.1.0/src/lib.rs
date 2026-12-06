@@ -7,6 +7,7 @@ use std::ops::{Add, Mul, Sub};
 const NEAR: f64 = 0.1;
 const MAX_VERTICES: usize = 8192;
 const MAX_FACES: usize = 4096;
+const MAX_OBJECTS: usize = 256;
 const MAX_SAMPLES: usize = 25_000_000;
 const MAX_COORD: f64 = 1_000_000.0;
 const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -60,6 +61,10 @@ impl Vec3 {
         let (s, c) = angle.sin_cos();
         Self(c * self.0 + s * self.2, self.1, -s * self.0 + c * self.2)
     }
+    pub fn rotate_z(self, angle: f64) -> Self {
+        let (s, c) = angle.sin_cos();
+        Self(c * self.0 - s * self.1, s * self.0 + c * self.1, self.2)
+    }
     fn array(self) -> [f64; 3] { [self.0, self.1, self.2] }
 }
 
@@ -71,6 +76,13 @@ pub struct Camera {
     pub fov_degrees: f64,
 }
 impl Camera {
+    fn valid(self) -> bool {
+        valid_vec(self.position) && self.yaw.is_finite() && self.pitch.is_finite()
+            && (10.0..=150.0).contains(&self.fov_degrees)
+    }
+    pub fn forward(self) -> Vec3 {
+        Vec3(0., 0., 1.).rotate_x(self.pitch).rotate_y(self.yaw)
+    }
     fn view(self, p: Vec3) -> Vec3 {
         (p - self.position).rotate_y(-self.yaw).rotate_x(-self.pitch)
     }
@@ -84,6 +96,21 @@ pub struct Face {
 
 #[derive(Clone, Copy)]
 struct Point { x: f64, y: f64, inv_z: f64 }
+
+fn valid_resolution(width: usize, height: usize) -> bool {
+    width > 0 && height > 0 && width <= 640 && height <= 480
+}
+
+pub fn project(width: usize, height: usize, p: Vec3, camera: Camera) -> Result<Option<[f64; 3]>> {
+    if !valid_resolution(width, height) || !camera.valid() || !valid_vec(p) {
+        return Err("invalid projection dimensions, camera or coordinates".into());
+    }
+    let view = camera.view(p);
+    if view.2 < NEAR { return Ok(None); }
+    let focal = height as f64 * 0.5 / (camera.fov_degrees.to_radians() * 0.5).tan();
+    let pixel = screen(view, width, height, focal);
+    Ok(Some([pixel.x, pixel.y, view.2]))
+}
 
 fn screen(p: Vec3, w: usize, h: usize, focal: f64) -> Point {
     Point {
@@ -125,7 +152,7 @@ pub struct Frame {
 }
 impl Frame {
     pub fn new(width: usize, height: usize, background: [u8; 3]) -> Result<Self> {
-        if width == 0 || height == 0 || width > 640 || height > 480 {
+        if !valid_resolution(width, height) {
             return Err("resolution must be 1..640 by 1..480".into());
         }
         let count = width * height;
@@ -181,9 +208,7 @@ pub fn render(
     if vertices.len() > MAX_VERTICES || faces.len() > MAX_FACES {
         return Err("mesh exceeds vertex or face limit".into());
     }
-    if !valid_vec(camera.position) || !camera.yaw.is_finite() || !camera.pitch.is_finite()
-        || !(10.0..=150.0).contains(&camera.fov_degrees)
-        || vertices.iter().any(|v| !valid_vec(*v)) {
+    if !camera.valid() || vertices.iter().any(|v| !valid_vec(*v)) {
         return Err("invalid camera or mesh coordinates".into());
     }
     let mut frame = Frame::new(width, height, background)?;
@@ -230,6 +255,123 @@ pub fn cube(x: f64, y: f64, distance: f64) -> (Vec<Vec3>, Vec<Face>) {
     (vertices, faces)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Transform {
+    pub position: Vec3,
+    pub rotation: Vec3,
+    pub scale: Vec3,
+}
+impl Transform {
+    pub fn apply(self, p: Vec3) -> Vec3 {
+        Vec3(p.0 * self.scale.0, p.1 * self.scale.1, p.2 * self.scale.2)
+            .rotate_x(self.rotation.0).rotate_y(self.rotation.1).rotate_z(self.rotation.2)
+            + self.position
+    }
+    fn valid(self) -> bool {
+        valid_vec(self.position) && valid_vec(self.rotation) && valid_vec(self.scale)
+            && self.scale.0 > 0.0 && self.scale.1 > 0.0 && self.scale.2 > 0.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Primitive { Cube, Pyramid, Plane, Sphere }
+
+#[derive(Clone, Copy, Debug)]
+pub struct SceneObject {
+    pub primitive: Primitive,
+    pub transform: Transform,
+    pub color: [u8; 3],
+}
+
+fn mesh(primitive: Primitive, color: [u8; 3]) -> (Vec<Vec3>, Vec<Face>) {
+    let (vertices, indices): (Vec<Vec3>, Vec<[usize; 3]>) = match primitive {
+        Primitive::Cube => {
+            let (v, f) = cube(0., 0., 0.);
+            (v, f.into_iter().map(|face| face.indices).collect())
+        }
+        Primitive::Pyramid => (
+            vec![Vec3(-1., -1., -1.), Vec3(1., -1., -1.),
+                 Vec3(1., -1., 1.), Vec3(-1., -1., 1.), Vec3(0., 1., 0.)],
+            vec![[0, 1, 2], [0, 2, 3], [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]],
+        ),
+        Primitive::Plane => (
+            vec![Vec3(-1., 0., -1.), Vec3(1., 0., -1.),
+                 Vec3(1., 0., 1.), Vec3(-1., 0., 1.)],
+            vec![[0, 1, 2], [0, 2, 3]],
+        ),
+        Primitive::Sphere => {
+            // Fixed-resolution UV sphere, with a single vertex at each pole.
+            const RINGS: usize = 8;
+            const SEGMENTS: usize = 12;
+            let mut v = vec![Vec3(0., 1., 0.)];
+            for ring in 1..RINGS {
+                let theta = std::f64::consts::PI * ring as f64 / RINGS as f64;
+                for segment in 0..SEGMENTS {
+                    let phi = std::f64::consts::TAU * segment as f64 / SEGMENTS as f64;
+                    v.push(Vec3(theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()));
+                }
+            }
+            let bottom = v.len();
+            v.push(Vec3(0., -1., 0.));
+            let mut f = Vec::new();
+            for s in 0..SEGMENTS {
+                let next = (s + 1) % SEGMENTS;
+                f.push([0, 1 + s, 1 + next]);
+                for ring in 0..RINGS - 2 {
+                    let a = 1 + ring * SEGMENTS;
+                    let b = a + SEGMENTS;
+                    f.push([a + s, b + s, b + next]);
+                    f.push([a + s, b + next, a + next]);
+                }
+                let last = 1 + (RINGS - 2) * SEGMENTS;
+                f.push([last + s, bottom, last + next]);
+            }
+            (v, f)
+        }
+    };
+    (vertices, indices.into_iter().map(|indices| Face { indices, color }).collect())
+}
+
+pub fn scene_mesh(objects: &[SceneObject]) -> Result<(Vec<Vec3>, Vec<Face>)> {
+    if objects.len() > MAX_OBJECTS { return Err("too many scene objects".into()); }
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    for object in objects {
+        if !object.transform.valid() { return Err("invalid object transform".into()); }
+        let (v, f) = mesh(object.primitive, object.color);
+        if vertices.len() + v.len() > MAX_VERTICES || faces.len() + f.len() > MAX_FACES {
+            return Err("scene exceeds vertex or face limit".into());
+        }
+        let offset = vertices.len();
+        for p in v {
+            let p = object.transform.apply(p);
+            if !valid_vec(p) { return Err("transformed vertex outside coordinate limit".into()); }
+            vertices.push(p);
+        }
+        faces.extend(f.into_iter().map(|face| Face {
+            indices: face.indices.map(|i| i + offset), color: face.color,
+        }));
+    }
+    Ok((vertices, faces))
+}
+
+pub fn render_scene(width: usize, height: usize, objects: &[SceneObject],
+                    camera: Camera, background: [u8; 3]) -> Result<Frame> {
+    let (vertices, faces) = scene_mesh(objects)?;
+    render(width, height, &vertices, &faces, camera, background)
+}
+
+pub fn object_bounds(object: SceneObject) -> Result<[Vec3; 2]> {
+    let (v, _) = scene_mesh(&[object])?;
+    let mut lo = v[0];
+    let mut hi = v[0];
+    for p in v {
+        lo = Vec3(lo.0.min(p.0), lo.1.min(p.1), lo.2.min(p.2));
+        hi = Vec3(hi.0.max(p.0), hi.1.max(p.1), hi.2.max(p.2));
+    }
+    Ok([lo, hi])
+}
+
 pub fn aabb_overlap(a: Vec3, ae: Vec3, b: Vec3, be: Vec3) -> bool {
     ae.0 >= 0.0 && ae.1 >= 0.0 && ae.2 >= 0.0 &&
     be.0 >= 0.0 && be.1 >= 0.0 && be.2 >= 0.0 &&
@@ -267,6 +409,36 @@ fn camera() -> Camera {
     Camera { position: Vec3(0., 0., 0.), yaw: 0., pitch: 0., fov_degrees: 60. }
 }
 
+fn parse_camera(v: &Value) -> Result<Camera> {
+    let c = exact(v, 6)?;
+    let result = Camera {
+        position: Vec3(number(&c[0])?, number(&c[1])?, number(&c[2])?),
+        yaw: number(&c[3])?, pitch: number(&c[4])?, fov_degrees: number(&c[5])?,
+    };
+    if !result.valid() { return Err("invalid camera".into()); }
+    Ok(result)
+}
+fn parse_transform(position: &Value, rotation: &Value, scale: &Value) -> Result<Transform> {
+    let transform = Transform { position: vec3(position)?, rotation: vec3(rotation)?, scale: vec3(scale)? };
+    if !transform.valid() { return Err("invalid object transform (scale must be positive)".into()); }
+    Ok(transform)
+}
+fn parse_object(v: &Value) -> Result<SceneObject> {
+    let a = exact(v, 5)?;
+    let primitive = match a[0].as_str() {
+        Some("cube") => Primitive::Cube,
+        Some("pyramid") => Primitive::Pyramid,
+        Some("plane") => Primitive::Plane,
+        Some("sphere") => Primitive::Sphere,
+        _ => return Err("unknown scene primitive".into()),
+    };
+    Ok(SceneObject {
+        primitive,
+        transform: parse_transform(&a[1], &a[2], &a[3])?,
+        color: color(exact(&a[4], 3)?)?,
+    })
+}
+
 pub fn dispatch(req: Value) -> Result<Value> {
     let method = req["method"].as_str().ok_or("expected method name")?;
     let a = list(&req["args"])?;
@@ -282,6 +454,33 @@ pub fn dispatch(req: Value) -> Result<Value> {
         "aabb_overlap" => {
             arity(4)?;
             Ok(json!(aabb_overlap(vec3(&a[0])?, vec3(&a[1])?, vec3(&a[2])?, vec3(&a[3])?)))
+        }
+        "transform_point" => {
+            arity(4)?;
+            let transform = parse_transform(&a[1], &a[2], &a[3])?;
+            let point = transform.apply(vec3(&a[0])?);
+            if !valid_vec(point) { return Err("transformed point outside coordinate limit".into()); }
+            Ok(json!(point.array()))
+        }
+        "camera_forward" => {
+            arity(1)?;
+            Ok(json!(parse_camera(&a[0])?.forward().array()))
+        }
+        "project" => {
+            arity(4)?;
+            Ok(json!(project(integer(&a[0])?, integer(&a[1])?, vec3(&a[2])?, parse_camera(&a[3])?)?))
+        }
+        "object_bounds" => {
+            arity(1)?;
+            Ok(json!(object_bounds(parse_object(&a[0])?)?.map(Vec3::array)))
+        }
+        "render_scene" => {
+            arity(5)?;
+            let objects = list(&a[2])?;
+            if objects.len() > MAX_OBJECTS { return Err("too many scene objects".into()); }
+            let objects = objects.iter().map(parse_object).collect::<Result<Vec<_>>>()?;
+            Ok(json!(render_scene(integer(&a[0])?, integer(&a[1])?, &objects,
+                parse_camera(&a[3])?, color(exact(&a[4], 3)?)?)?.hex()))
         }
         "render_cube" => {
             arity(5)?;
@@ -300,11 +499,7 @@ pub fn dispatch(req: Value) -> Result<Value> {
                 let p = exact(v, 6)?;
                 Ok(Face { indices: [integer(&p[0])?, integer(&p[1])?, integer(&p[2])?], color: color(&p[3..])? })
             }).collect::<Result<Vec<_>>>()?;
-            let c = exact(&a[4], 6)?;
-            let cam = Camera {
-                position: Vec3(number(&c[0])?, number(&c[1])?, number(&c[2])?),
-                yaw: number(&c[3])?, pitch: number(&c[4])?, fov_degrees: number(&c[5])?,
-            };
+            let cam = parse_camera(&a[4])?;
             Ok(json!(render(integer(&a[0])?, integer(&a[1])?, &v, &f, cam, color(exact(&a[5], 3)?)?)?.hex()))
         }
         _ => Err(format!("unknown game3d method: {method}")),
