@@ -2,7 +2,8 @@
 
 A native Rust 3D game-development foundation for Payjar. CPU-rendered RGB
 frames, perspective camera, near-plane clipping, depth-buffered triangles,
-flat lighting, vector math and axis-aligned box collision. No GPU or windowing
+flat lighting, multi-object primitive scenes, per-object transforms, camera
+projection, vector math and axis-aligned box collision. No GPU or windowing
 dependencies. This is a software renderer, not a full scene/physics engine.
 
 ## Install
@@ -37,6 +38,11 @@ A camera looks toward positive Z, positive Y is up, and screen Y points down.
 | aabb_overlap(centerA,halfExtentsA,centerB,halfExtentsB) | Boolean; touching counts, negative half-extents return false |
 | render_cube(width,height,rotationX,rotationY,distance) | RGB frame encoded as lowercase hex |
 | render(width,height,vertices,faces,camera,background) | RGB frame encoded as lowercase hex |
+| render_scene(width,height,objects,camera,background) | Render a multi-object primitive scene into one depth-buffered RGB frame |
+| transform_point(point,position,rotation,scale) | World-space point |
+| camera_forward(camera) | World-space unit forward vector |
+| project(width,height,point,camera) | [screenX,screenY,viewDepth], or null behind near plane |
+| object_bounds(object) | [minXYZ,maxXYZ] world-space vertex bounds |
 
 For render, vertices are world-space [x,y,z] arrays, faces are
 [a,b,c,r,g,b] with zero-based vertex indices and byte colors, camera is
@@ -48,6 +54,40 @@ worker boundaries. Numbers must be finite and bounded. Maximum frame is
 640x480, maximum 8192 vertices and 4096 faces; overly expensive raster work
 returns an error. Both triangle sides are rendered; shading is view-space.
 No transparency, textures, animation system, GPU acceleration or input API.
+
+## Multi-object scenes and transforms
+
+An object is a five-element array `[kind, position, rotation, scale, color]`.
+The supported kind strings are `cube`, `pyramid`, `sphere`, and `plane`.
+Position, rotation and scale are three-element arrays. All scale components
+must be positive. Meshes have unit half-extents (plane lies in XZ at Y=0).
+Transforms apply scale, then X/Y/Z rotations in that order, then translation.
+Sphere is a low-poly fixed-resolution mesh. All scene objects share a depth
+buffer. The global vertex, face and raster work limits still apply; at most
+256 objects may be submitted. Camera yaw rotates toward positive X and
+positive pitch tilts downward. Projected points can be outside the viewport;
+points closer than the 0.1 near plane return null.
+`object_bounds` gives bounds of transformed mesh vertices (not an exact
+analytic sphere). It can be used to construct broad-phase collision boxes.
+
+```text
+import "rust:game3d" as g3;
+public class main(@self) {
+    let cam: Any = [0, 0, 0, 0, 0, 60];
+    let scene: Any = [
+        ["cube", [-1.5, 0, 6], [0.2, 0.5, 0], [1, 1, 1], [50, 180, 255]],
+        ["sphere", [1.5, 0, 6], [0, 0, 0], [1, 1, 1], [255, 100, 100]]
+    ];
+    let frame: String = g3.render_scene(320, 240, scene, cam, [12, 17, 29]);
+    println(g3.camera_forward(cam));
+    println(g3.object_bounds(scene[0]));
+}
+```
+
+For an interactive scene with WASD movement and arrow-key camera rotation,
+copy `examples/scene.pj` to `main.pj` in a Payjar project, then install
+`game3d` and `python:pygame --as py_game` as below. The demo has no physics
+or camera collision and has not been run with the actual Payjar CLI.
 
 ## Display a rotating cube with Python Pygame
 
