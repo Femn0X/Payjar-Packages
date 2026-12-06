@@ -1,0 +1,63 @@
+// Install game3d and Python Pygame as described in README.md.
+import "rust:game3d" as g3;
+import py_game as pg;
+import builtins as py;
+
+public class main(@self) {
+    pg.init();
+    let window: Any = pg.display.set_mode([640, 480]);
+    pg.display.set_caption("Game3D scene | WASD move | arrows turn | ESC quit");
+    let clock: Any = pg.time.Clock();
+    let bytesClass: Any = py.bytes;
+    let x: Float = 0.0;
+    let z: Float = 0.0;
+    let yaw: Float = 0.0;
+    let angle: Float = 0.0;
+    let running: Int = 1;
+
+    while (running == 1) {
+        for (let ev in pg.event.get()) {
+            if (ev.type == pg.QUIT) { running = 0; }
+        }
+        let keys: Any = pg.key.get_pressed();
+        if (keys[pg.K_ESCAPE]) { running = 0; }
+        if (keys[pg.K_LEFT]) { yaw = yaw - 0.04; }
+        if (keys[pg.K_RIGHT]) { yaw = yaw + 0.04; }
+
+        let cam: Any = [x, 0.3, z, yaw, 0.0, 60.0];
+        let forward: Any = g3.camera_forward(cam);
+        if (keys[pg.K_w]) {
+            x = x + forward[0] * 0.08;
+            z = z + forward[2] * 0.08;
+        }
+        if (keys[pg.K_s]) {
+            x = x - forward[0] * 0.08;
+            z = z - forward[2] * 0.08;
+        }
+        if (keys[pg.K_a]) {
+            x = x - forward[2] * 0.08;
+            z = z + forward[0] * 0.08;
+        }
+        if (keys[pg.K_d]) {
+            x = x + forward[2] * 0.08;
+            z = z - forward[0] * 0.08;
+        }
+        cam = [x, 0.3, z, yaw, 0.0, 60.0];
+        let scene: Any = [
+            ["cube", [-2, 0, 7], [angle, angle, 0], [1, 1, 1], [70, 180, 255]],
+            ["sphere", [0, 0, 7], [0, angle, 0], [1, 1, 1], [230, 120, 255]],
+            ["pyramid", [2, 0, 7], [0, angle, 0], [1, 1, 1], [255, 180, 70]],
+            ["plane", [0, -1.5, 8], [0, 0, 0], [12, 1, 12], [80, 100, 115]]
+        ];
+
+        let rgb: String = g3.render_scene(320, 240, scene, cam, [12, 17, 29]);
+        let raw: Any = bytesClass.fromhex(rgb);
+        let image: Any = pg.image.fromstring(raw, [320, 240], "RGB");
+        let scaled: Any = pg.transform.scale(image, [640, 480]);
+        window.blit(scaled, [0, 0]);
+        pg.display.flip();
+        angle = angle + 0.03;
+        clock.tick(30);
+    }
+    pg.quit();
+}
