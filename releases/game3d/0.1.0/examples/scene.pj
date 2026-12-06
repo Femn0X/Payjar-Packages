@@ -1,7 +1,7 @@
 // Install game3d and Python Pygame as described in README.md.
 import "rust:game3d" as g3;
-import py_game as pg;
-import builtins as py;
+import "python:pygame" as pg;
+import "python:builtins" as py;
 
 public class main(@self) {
     pg.init();
@@ -24,26 +24,29 @@ public class main(@self) {
         if (keys[pg.K_LEFT]) { yaw = yaw - 0.04; }
         if (keys[pg.K_RIGHT]) { yaw = yaw + 0.04; }
 
-        let cam: Any = [x, 0.3, z, yaw, 0.0, 60.0];
+        let cam: Any* = [x, 0.3, z, yaw, 0.0, 60.0];
         let forward: Any = g3.camera_forward(cam);
+        // Work around the current parser's mixed arithmetic precedence bug.
+        let dx: Float = forward[0] * 0.08;
+        let dz: Float = forward[2] * 0.08;
         if (keys[pg.K_w]) {
-            x = x + forward[0] * 0.08;
-            z = z + forward[2] * 0.08;
+            x = x + dx;
+            z = z + dz;
         }
         if (keys[pg.K_s]) {
-            x = x - forward[0] * 0.08;
-            z = z - forward[2] * 0.08;
+            x = x - dx;
+            z = z - dz;
         }
         if (keys[pg.K_a]) {
-            x = x - forward[2] * 0.08;
-            z = z + forward[0] * 0.08;
+            x = x - dz;
+            z = z + dx;
         }
         if (keys[pg.K_d]) {
-            x = x + forward[2] * 0.08;
-            z = z - forward[0] * 0.08;
+            x = x + dz;
+            z = z - dx;
         }
         cam = [x, 0.3, z, yaw, 0.0, 60.0];
-        let scene: Any = [
+        let scene: Any*** = [
             ["cube", [-2, 0, 7], [angle, angle, 0], [1, 1, 1], [70, 180, 255]],
             ["sphere", [0, 0, 7], [0, angle, 0], [1, 1, 1], [230, 120, 255]],
             ["pyramid", [2, 0, 7], [0, angle, 0], [1, 1, 1], [255, 180, 70]],
