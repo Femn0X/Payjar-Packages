@@ -1,2 +1,19 @@
-For the full License of the software known as Payjar see "https://github.com/Femn0X/Payjar/blob/main/LICENSE"
-this is only git is only for Packages for the software please add ur own license to ur packages
+Payjar Packages — Licensing Notice
+
+1. Payjar Software
+
+The Payjar software is governed by its own license, available at:
+https://github.com/Femn0X/Payjar/blob/main/LICENSE
+
+2. Individual Packages
+
+This repository is intended for packages developed for Payjar.
+Package authors should include their own license with each package,
+clearly specifying the terms under which it may be used, modified,
+and redistributed.
+
+3. Scope
+
+This notice does not grant additional rights to Payjar or to any
+individual package, nor does it override any applicable license.
+Consult the relevant package license for its specific terms.
